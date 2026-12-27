@@ -64,41 +64,40 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-opus}"
 CODEX_MODEL="${CODEX_MODEL:-}"
 
 run_worker() {
-if [[ "$ENGINE" == "claude" ]]; then
-  if ! command -v claude >/dev/null 2>&1; then
-    echo "Error: 'claude' CLI not found in PATH." >&2
+  if [[ "$ENGINE" == "claude" ]]; then
+    if ! command -v claude >/dev/null 2>&1; then
+      echo "Error: 'claude' CLI not found in PATH." >&2
+      exit 1
+    fi
+    (
+      cd "${WT_PATH}"
+      run_with_timeout claude -p "${PROMPT}" \
+        --model "${CLAUDE_MODEL}" \
+        --max-turns 25 \
+        --allowedTools "Bash,Read,Edit,Write,Grep,Glob" \
+        --output-format json > "${LOG_FILE}" 2>&1
+    )
+  elif [[ "$ENGINE" == "codex" ]]; then
+    if ! command -v codex >/dev/null 2>&1; then
+      echo "Error: 'codex' CLI not found in PATH." >&2
+      exit 1
+    fi
+    CODEX_MODEL_ARGS=()
+    if [[ -n "${CODEX_MODEL}" ]]; then
+      CODEX_MODEL_ARGS=(-m "${CODEX_MODEL}")
+    fi
+    (
+      run_with_timeout codex exec \
+        --cd "${WT_PATH}" \
+        --sandbox workspace-write \
+        "${CODEX_MODEL_ARGS[@]}" \
+        -c model_reasoning_effort='"high"' \
+        "${PROMPT}" > "${LOG_FILE}" 2>&1
+    )
+  else
+    echo "Error: Unsupported engine '${ENGINE}'. Use 'claude' or 'codex'." >&2
     exit 1
   fi
-  (
-    cd "${WT_PATH}"
-    run_with_timeout claude -p "${PROMPT}" \
-      --model "${CLAUDE_MODEL}" \
-      --max-turns 25 \
-      --allowedTools "Bash,Read,Edit,Write,Grep,Glob" \
-      --output-format json > "${LOG_FILE}" 2>&1
-  )
-elif [[ "$ENGINE" == "codex" ]]; then
-  if ! command -v codex >/dev/null 2>&1; then
-    echo "Error: 'codex' CLI not found in PATH." >&2
-    exit 1
-  fi
-  CODEX_MODEL_ARGS=()
-  if [[ -n "${CODEX_MODEL}" ]]; then
-    CODEX_MODEL_ARGS=(-m "${CODEX_MODEL}")
-  fi
-  (
-    run_with_timeout codex exec \
-      --cd "${WT_PATH}" \
-      --sandbox workspace-write \
-      "${CODEX_MODEL_ARGS[@]}" \
-      -c model_reasoning_effort='"high"' \
-      "${PROMPT}" > "${LOG_FILE}" 2>&1
-  )
-else
-  echo "Error: Unsupported engine '${ENGINE}'. Use 'claude' or 'codex'." >&2
-  exit 1
-fi
-
 }
 if [[ "$MODE" == --foreground ]]; then
   run_worker

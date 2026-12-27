@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Coordinate one local ProofRush study from a reviewed plan to a PDF."""
 import argparse
+import fcntl
+import json
+import re
+import shutil
+import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import fcntl
 from hashlib import sha256
-import json
 from pathlib import Path
-import re
-import subprocess
-import sys
-import tempfile
 
 from state_ctl import ROOT_DIR, utc_now
 
@@ -163,6 +163,14 @@ class Study:
             if (tree / "worker_report.json").exists():
                 self.record(index)
             else:
+                previous_log = tree / "worker_stdout.log"
+                if previous_log.exists():
+                    with (
+                        tempfile.NamedTemporaryFile(dir=attempt, prefix="worker-", suffix=".log",
+                                                    delete=False) as archived,
+                        previous_log.open("rb") as original,
+                    ):
+                        shutil.copyfileobj(original, archived)
                 pending.append((index, tree))
         # Preparation is serial because the legacy helper also records the statement lock.
         with ThreadPoolExecutor(max_workers=MAX_APPROACHES) as executor:
@@ -213,6 +221,7 @@ class Study:
                          "lean_log_digest": digest(self.directory / "lean.log"), "review": review})
 
     def paper(self, source):
+        self.check_baseline(ROOT_DIR)
         evidence = read_json(self.directory / "verified.json")
         candidate = self.attempt(evidence["attempt"]) / "Solution.lean"
         require(digest(candidate) == evidence["solution_digest"], "Verified proof changed")
@@ -227,8 +236,8 @@ class Study:
             manuscript = staging / "paper.tex"
             manuscript.write_bytes(source.read_bytes())
             with (self.directory / "paper-build.log").open("w", encoding="utf-8") as output:
-                subprocess.run(["tectonic", "--outdir", str(staging), str(manuscript)],
-                               cwd=source.resolve().parent, check=True, stdout=output, stderr=subprocess.STDOUT)
+                subprocess.run(["tectonic", "--untrusted", "--outdir", str(staging), str(manuscript)],
+                               cwd=staging, check=True, stdout=output, stderr=subprocess.STDOUT)
             pdf = staging / "paper.pdf"
             require(pdf.read_bytes().startswith(b"%PDF-"), "No PDF produced")
             for filename, path in {"Statement.lean": self.baseline("Statement.lean"), "Solution.lean": candidate,
@@ -243,11 +252,14 @@ class Study:
                     (staging / filename).write_bytes(pinned.read_bytes())
             (staging / "REPRODUCE.md").write_text(
                 "# Reproduce this draft\n\n"
-                "Use the Git revision in plan.json and the included toolchain and manifest. "
-                "Place Statement.lean and Solution.lean under Formal/Problems/<problem>/ in a study worktree. "
-                "Use scripts/verify_gate.sh with the worktree name, problem, theorem and expected_type from plan.json. "
-                "The original run's type and axiom check output is in lean.log.\n\n"
-                "Build this self-contained manuscript with `tectonic paper.tex`. "
+                "Use the pinned Lean toolchain and the included Lake configuration. In a fresh copy, "
+                "place Statement.lean and Solution.lean under Problems/<problem>/ alongside lakefile.toml. "
+                "Read problem, theorem and expected_type in plan.json. Fetch the Mathlib cache if required, then "
+                "run `lake build Problems.<problem>.Solution`. Create Audit.lean importing "
+                "`Problems.<problem>.Solution`, with `example : <expected_type> := <theorem>` and "
+                "`#print axioms <theorem>` on separate lines. Run `lake env lean Audit.lean`. "
+                "Compare the output with lean.log.\n\n"
+                "Build the manuscript with `tectonic --untrusted paper.tex`. "
                 "The status in paper-build.json describes the local build.\n",
                 encoding="utf-8",
             )
