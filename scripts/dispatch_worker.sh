@@ -13,6 +13,11 @@ ENGINE="$1"
 WT_NAME="$2"
 PROB_ID="$3"
 ROLE="$4"
+MODE="${5:-background}"
+if [[ "$MODE" != background && "$MODE" != --foreground ]]; then
+  echo "Expected --foreground or no fifth argument." >&2
+  exit 2
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WT_PATH="${ROOT_DIR}/worktrees/${WT_NAME}"
@@ -43,6 +48,11 @@ cat > "${WT_PATH}/WORKER_TASK.md" <<EOF
   ${RULES}
 EOF
 
+if [[ -f "${WT_PATH}/research_assignment.md" ]]; then
+  printf '\n## Coordinator assignment\n' >> "${WT_PATH}/WORKER_TASK.md"
+  cat "${WT_PATH}/research_assignment.md" >> "${WT_PATH}/WORKER_TASK.md"
+fi
+
 PROMPT="WORKER_TASK.md を読み、割り当てられた ${ROLE} ロールを完遂して worker_report.json を出力せよ。"
 
 # OSレベルのタイムアウト関数（45分で強制Stop-Loss）
@@ -53,6 +63,7 @@ run_with_timeout() {
 CLAUDE_MODEL="${CLAUDE_MODEL:-opus}"
 CODEX_MODEL="${CODEX_MODEL:-}"
 
+run_worker() {
 if [[ "$ENGINE" == "claude" ]]; then
   if ! command -v claude >/dev/null 2>&1; then
     echo "Error: 'claude' CLI not found in PATH." >&2
@@ -65,7 +76,7 @@ if [[ "$ENGINE" == "claude" ]]; then
       --max-turns 25 \
       --allowedTools "Bash,Read,Edit,Write,Grep,Glob" \
       --output-format json > "${LOG_FILE}" 2>&1
-  ) &
+  )
 elif [[ "$ENGINE" == "codex" ]]; then
   if ! command -v codex >/dev/null 2>&1; then
     echo "Error: 'codex' CLI not found in PATH." >&2
@@ -82,11 +93,17 @@ elif [[ "$ENGINE" == "codex" ]]; then
       "${CODEX_MODEL_ARGS[@]}" \
       -c model_reasoning_effort='"high"' \
       "${PROMPT}" > "${LOG_FILE}" 2>&1
-  ) &
+  )
 else
   echo "Error: Unsupported engine '${ENGINE}'. Use 'claude' or 'codex'." >&2
   exit 1
 fi
 
+}
+if [[ "$MODE" == --foreground ]]; then
+  run_worker
+  exit
+fi
+run_worker &
 echo $! > "${WT_PATH}/worker.pid"
 echo "[Dispatched] PID $(cat "${WT_PATH}/worker.pid") running ${ENGINE} (${ROLE}) in ${WT_PATH}"

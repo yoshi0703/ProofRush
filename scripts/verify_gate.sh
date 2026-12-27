@@ -10,7 +10,13 @@ fi
 
 WT_NAME="$1"
 PROB_ID="$2"
-THEOREM_NAME="$3"   # 例: main_conjecture
+THEOREM_NAME="$3"
+EXPECTED_TYPE="${4:-}"
+LEAN_NAME='^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$'
+if [[ ! "$THEOREM_NAME" =~ $LEAN_NAME ]] || [[ -n "$EXPECTED_TYPE" && ! "$EXPECTED_TYPE" =~ $LEAN_NAME ]]; then
+  echo "Expected Lean declaration names." >&2
+  exit 2
+fi   # 例: main_conjecture
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WT_FORMAL="${ROOT_DIR}/worktrees/${WT_NAME}/Formal"
@@ -60,6 +66,10 @@ import Problems.${PROB_ID}.Solution
 
 #print axioms ${THEOREM_NAME}
 EOF
+
+if [[ -n "$EXPECTED_TYPE" ]]; then
+  printf '\nexample : %s := %s\n' "$EXPECTED_TYPE" "$THEOREM_NAME" >> "$AUDIT_FILE"
+fi
 
 AXIOM_OUT="$(cd "${WT_FORMAL}" && lake env lean "${AUDIT_FILE}" 2>&1)"
 echo "${AXIOM_OUT}"
