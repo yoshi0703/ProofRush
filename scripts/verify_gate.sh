@@ -4,7 +4,7 @@ set -euo pipefail
 export PATH="$HOME/.elan/bin:$PATH"
 
 if [[ $# -lt 3 ]]; then
-  echo "Usage: $0 <wt_name> <prob_id> <theorem_name>" >&2
+  echo "Usage: $0 <wt_name> <prob_id> <theorem_name> [expected_type]" >&2
   exit 1
 fi
 
@@ -71,8 +71,11 @@ if [[ -n "$EXPECTED_TYPE" ]]; then
   printf '\nexample : %s := %s\n' "$EXPECTED_TYPE" "$THEOREM_NAME" >> "$AUDIT_FILE"
 fi
 
-AXIOM_OUT="$(cd "${WT_FORMAL}" && lake env lean "${AUDIT_FILE}" 2>&1)"
-echo "${AXIOM_OUT}"
+if ! AXIOM_OUT="$(cd "${WT_FORMAL}" && lake env lean "${AUDIT_FILE}" 2>&1)"; then
+  printf '%s\n' "$AXIOM_OUT" >&2
+  exit 1
+fi
+printf '%s\n' "$AXIOM_OUT"
 
 # sorryAx や独自公理が含まれていないか厳密判定（標準3公理または公理なしのみ許可）
 python3 - "${AXIOM_OUT}" "${THEOREM_NAME}" <<'PY'
